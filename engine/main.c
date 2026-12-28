@@ -28,6 +28,7 @@ EM_JS(void, xn_run_start, (void), { if (Module.onRunStart) Module.onRunStart(); 
 #include "mem.h"
 #include "proc.h"
 #include "prof.h"
+#include "inet.h"
 #include "props.h"
 #include "sched.h"
 #include "signals.h"
@@ -137,6 +138,7 @@ static int usage(FILE *out)
           "  --root DIR   guest root directory (default: the host root /)\n"
           "  --env K=V    add a guest environment variable\n"
           "  --prop K=V   set a system property (after the guest's build.prop files)\n"
+          "  --net MODE   off (the default) or host: the guest's inet sockets reach the host network (or XIAOJI_NET)\n"
           "  --input-script FILE  the input devices' test source: timed events, one per line (\"ms dev type code value\"; docs/input.md)\n"
           "  --trace      print each syscall and its result to stderr\n"
           "  --stats      print the instruction count and rate on exit (as XIAOJI_STATS=1)\n"
@@ -165,8 +167,9 @@ static int usage(FILE *out)
 int main(int argc, char **argv)
 {
     char *envs[MAX_ENV];
-    const char *props[MAX_PROP];
+    const char *props[MAX_PROP + 1]; /* one more for xiaoji.net.up, set below */
     int nenv = 0, nprop = 0, trace = 0, stats = 0, logcat = 0, root_given = 0;
+    const char *net_arg = NULL;
     int lazy_mmap = 1;
     int debug_faults_arg = 0;
     const char *lazy_window_arg = NULL;
@@ -217,6 +220,12 @@ int main(int argc, char **argv)
             if (i + 1 >= argc || !strchr(argv[i + 1], '=') || nprop == MAX_PROP)
                 return usage(stderr);
             props[nprop++] = argv[++i];
+            continue;
+        }
+        if (!strcmp(a, "--net")) {
+            if (i + 1 >= argc)
+                return usage(stderr);
+            net_arg = argv[++i];
             continue;
         }
         if (!strcmp(a, "--trace")) {
@@ -391,6 +400,18 @@ int main(int argc, char **argv)
         }
         snap_atexit(meta_persist_save);
     }
+    /* The network switch (docs/network.md): --net host, or XIAOJI_NET=host. Off is the default, and then the engine
+     * is exactly as it was: socket(AF_INET) is EAFNOSUPPORT. On, Android is told by a property (xiaoji.net.up=1), which
+     * props_init applies after the build.prop files (as an override, with the --prop values). */
+    const char *net_mode = net_arg ? net_arg : getenv("XIAOJI_NET");
+    if (net_mode && !strcmp(net_mode, "host"))
+        net_set(1);
+    else if (net_mode && *net_mode && strcmp(net_mode, "off") != 0) {
+        fprintf(stderr, "xiaoji: --net (XIAOJI_NET) takes off or host, not %s\n", net_mode);
+        return 2;
+    }
+    if (net_on())
+        props[nprop++] = "xiaoji.net.up=1";
     /* The system properties: the guest's build.prop files, the engine's values, then --prop. */
     if (props_init((const char *const *)props, nprop) < 0) {
         fprintf(stderr, "xiaoji: cannot create the property area\n");

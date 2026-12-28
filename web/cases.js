@@ -56,8 +56,6 @@ export const BOOT = {
       re: /AndroidRuntime\(\d+\): >>>>>> START com\.android\.internal\.os\.ZygoteInit/ },
     { id: 'preload', label: 'class preload done',
       re: /Zygote\(\d+\): \.\.\.preloaded \d+ classes/ },
-    { id: 'sensors', label: 'sensors HAL: qemud mask 6f',
-      re: /host sensors mask=6f/ },
     { id: 'health', label: 'health HAL registered',
       re: /Registered android\.hardware\.health@2\.1::IHealth\/default/ },
     { id: 'sf', label: 'SurfaceFlinger main thread ready',

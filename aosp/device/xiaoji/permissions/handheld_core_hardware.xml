@@ -40,22 +40,14 @@
      telephony (and its ims feature) and telecom are not offered (docs/features.md), so their features are
      not declared: removed here and nowhere else in the product. Wi-Fi was never listed here. The network
      location feature (android.hardware.location.network) is removed too: the product has no network location
-     provider, so the feature would describe a service that does not exist (B16). -->
+     provider, so the feature would describe a service that does not exist (B16). The sensor features are removed too: the product has no sensors HAL
+     (docs/features.md). -->
 
 <permissions>
     <feature name="android.hardware.audio.output" />
     <feature name="android.hardware.camera" />
     <feature name="android.hardware.location" />
     <feature name="android.hardware.location.gps" />
-    <feature name="android.hardware.sensor.accelerometer" />
-    <feature name="android.hardware.sensor.ambient_temperature" />
-    <feature name="android.hardware.sensor.compass" />
-    <feature name="android.hardware.sensor.barometer" />
-    <feature name="android.hardware.sensor.light" />
-    <feature name="android.hardware.sensor.proximity" />
-    <feature name="android.hardware.sensor.relative_humidity" />
-    <feature name="android.hardware.sensor.gyroscope" />
-    <feature name="android.hardware.sensor.hinge_angle" />
     <feature name="android.hardware.touchscreen" />
     <feature name="android.hardware.microphone" />
     <feature name="android.hardware.screen.portrait" />

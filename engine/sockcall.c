@@ -10,8 +10,10 @@
 #include <string.h>
 
 #include "cpu_a64.h"
+#include "inet.h"
 #include "linux.h"
 #include "mem.h"
+#include "netback.h"
 #include "proc.h"
 #include "sched.h"
 #include "signals.h"
@@ -40,6 +42,11 @@
 #define SC_MSG_NOSIGNAL 0x4000
 #define SC_MSG_CMSG_CLOEXEC 0x40000000
 #define SC_CMSG_HDR 16
+#define SC_AF_INET 2
+#define SC_AF_INET6 10
+#define SC_INET_ADDR_MAX 28 /* the longest inet sockaddr (sockaddr_in6) */
+#define SC_IPPROTO_TCP 6
+#define SC_IPPROTO_UDP 17
 
 static uint8_t sc_iobuf[SC_CHUNK];
 
@@ -442,10 +449,35 @@ static int64_t sc_socket_netlink(uint64_t type, uint64_t proto)
     return fd;
 }
 
+/* socket(AF_INET or AF_INET6, ...) (inet.c). With the network off this is EAFNOSUPPORT, as it has always been. A stream
+ * is TCP and a datagram socket is UDP (it can be made, and its sends fail); the other types are not carried. */
+static int64_t sc_socket_inet(uint64_t domain, uint64_t type, uint64_t proto)
+{
+    if (!net_on())
+        return -LE_AFNOSUPPORT;
+    int kind = (int)(type & 0xF);
+    int cl = (type & SC_SOCK_CLOEXEC) != 0, nb = (type & SC_SOCK_NONBLOCK) != 0;
+    if (kind == SOCK_T_STREAM) {
+        if (proto != 0 && proto != SC_IPPROTO_TCP)
+            return -LE_PROTONOSUPPORT;
+    } else if (kind == SOCK_T_DGRAM) {
+        if (proto != 0 && proto != SC_IPPROTO_UDP)
+            return -LE_PROTONOSUPPORT;
+    } else {
+        return -LE_SOCKTNOSUPPORT;
+    }
+    inet_t *s = inet_new((int)domain, kind, (int)proto);
+    if (!s)
+        return -LE_NOMEM;
+    return vfs_inet(cl, nb, s);
+}
+
 static int64_t sc_socket(uint64_t domain, uint64_t type, uint64_t proto)
 {
     if (domain == SC_AF_NETLINK)
         return sc_socket_netlink(type, proto);
+    if (domain == SC_AF_INET || domain == SC_AF_INET6)
+        return sc_socket_inet(domain, type, proto);
     if (domain != SC_AF_UNIX)
         return -LE_AFNOSUPPORT;
     int kind = (int)(type & 0xF);
@@ -887,8 +919,246 @@ static int64_t sc_recvmsg(uint64_t fd, uint64_t msg, uint64_t flags)
     return res;
 }
 
+/* ---------- inet sockets (inet.c, docs/network.md) ---------- */
+
+/* A nonblocking call: O_NONBLOCK on the description, or MSG_DONTWAIT on this call. */
+static int nb_of(const vfs_fd *f, int flags)
+{
+    return (f->lflags & LO_NONBLOCK) != 0 || (flags & SC_MSG_DONTWAIT) != 0;
+}
+
+/* Parks the thread on the socket for a blocking inet call (SO_RCVTIMEO or SO_SNDTIMEO: write is 0 or 1). 1 when it
+ * parked: the call returns 0 and reruns from its start. 0: the deadline passed. */
+static int inet_park(inet_t *s, int write)
+{
+    return sock_block(s, inet_timeo(s, write), 0);
+}
+
+/* A call that is finished (its result, or an error) ends the thread's timed wait, so the next one starts its own. */
+static int64_t inet_done(int64_t r)
+{
+    sock_block_done();
+    return r;
+}
+
+/* Reads the guest segments ent (va, len pairs) from the socket. The bytes are copied to the guest before they are
+ * consumed, so a failed copy takes nothing. *parked is set when the thread parked (the result is then 0). */
+static int64_t inet_recv_ent(vfs_fd *f, const uint64_t *ent, uint64_t cnt, int flags, int *parked)
+{
+    inet_t *s = f->inet;
+    *parked = 0;
+    uint64_t total = 0;
+    for (uint64_t i = 0; i < cnt; i++)
+        total += ent[2 * i + 1];
+    if (total == 0)
+        return inet_done(0);
+    if (total > NETBACK_RX_WINDOW)
+        total = NETBACK_RX_WINDOW;
+    uint8_t *tmp = malloc((size_t)total);
+    if (!tmp)
+        return inet_done(-LE_NOMEM);
+    int64_t got = inet_recv(s, tmp, (size_t)total, flags);
+    if (got == INET_WAIT) {
+        free(tmp);
+        if (nb_of(f, flags))
+            return inet_done(-LE_AGAIN);
+        if (inet_park(s, 0)) {
+            *parked = 1;
+            return 0;
+        }
+        return inet_done(-LE_AGAIN);
+    }
+    if (got < 0) {
+        free(tmp);
+        return inet_done(got);
+    }
+    uint64_t off = 0;
+    for (uint64_t i = 0; i < cnt && off < (uint64_t)got; i++) {
+        uint64_t take = ent[2 * i + 1];
+        if (take > (uint64_t)got - off)
+            take = (uint64_t)got - off;
+        if (take && mem_copy_in(ent[2 * i], tmp + off, (size_t)take) < 0) {
+            free(tmp);
+            return inet_done(-LE_FAULT);
+        }
+        off += take;
+    }
+    free(tmp);
+    if (!(flags & SC_MSG_PEEK))
+        inet_consume(s, (size_t)got);
+    return inet_done(got);
+}
+
+/* Sends the guest segments ent. A send takes what the socket has room for (a short count, never a park after progress).
+ * EPIPE raises SIGPIPE unless MSG_NOSIGNAL. *parked as above. */
+static int64_t inet_send_ent(vfs_fd *f, const uint64_t *ent, uint64_t cnt, int flags, int *parked)
+{
+    inet_t *s = f->inet;
+    *parked = 0;
+    uint64_t total = 0;
+    for (uint64_t i = 0; i < cnt; i++)
+        total += ent[2 * i + 1];
+    if (total > NETBACK_TX_WINDOW)
+        total = NETBACK_TX_WINDOW;
+    uint8_t *tmp = malloc(total ? (size_t)total : 1);
+    if (!tmp)
+        return inet_done(-LE_NOMEM);
+    uint64_t off = 0;
+    for (uint64_t i = 0; i < cnt && off < total; i++) {
+        uint64_t take = ent[2 * i + 1];
+        if (take > total - off)
+            take = total - off;
+        if (take && mem_copy_out(tmp + off, ent[2 * i], (size_t)take) < 0) {
+            free(tmp);
+            return inet_done(-LE_FAULT);
+        }
+        off += take;
+    }
+    int64_t w = inet_send(s, tmp, (size_t)off);
+    free(tmp);
+    if (w == INET_WAIT) {
+        if (nb_of(f, flags))
+            return inet_done(-LE_AGAIN);
+        if (inet_park(s, 1)) {
+            *parked = 1;
+            return 0;
+        }
+        return inet_done(-LE_AGAIN);
+    }
+    if (w == -LE_PIPE && !(flags & SC_MSG_NOSIGNAL))
+        sig_raise_current(SC_SIGPIPE);
+    return inet_done(w);
+}
+
+/* setsockopt and getsockopt on an inet socket (the same marshalling as sc_setsockopt and sc_getsockopt). */
+static int64_t inet_sc_setopt(inet_t *s, const uint64_t *a)
+{
+    uint64_t len = a[4];
+    if (len > 256)
+        return -LE_INVAL;
+    uint8_t b[256];
+    if (len && mem_copy_out(b, a[3], (size_t)len) < 0)
+        return inet_done(-LE_FAULT);
+    return inet_done(inet_setopt(s, (int)(int32_t)a[1], (int)(int32_t)a[2], b, (size_t)len));
+}
+
+static int64_t inet_sc_getopt(inet_t *s, const uint64_t *a)
+{
+    uint8_t lb[4];
+    if (mem_copy_out(lb, a[4], 4) < 0)
+        return inet_done(-LE_FAULT);
+    size_t cap = get32(lb);
+    uint8_t b[64];
+    size_t n = cap < sizeof b ? cap : sizeof b;
+    int64_t rc = inet_getopt(s, (int)(int32_t)a[1], (int)(int32_t)a[2], b, &n);
+    if (rc)
+        return inet_done(rc);
+    size_t w = n < cap ? n : cap;
+    if (w && mem_copy_in(a[3], b, w) < 0)
+        return inet_done(-LE_FAULT);
+    put32(lb, (uint32_t)n);
+    return inet_done(mem_copy_in(a[4], lb, 4) < 0 ? -LE_FAULT : 0);
+}
+
+/* The inet socket's calls: the syscall numbers 200 to 212 and 242 (sockcall_run). */
+static int64_t inet_sc(uint64_t nr, const uint64_t *a, vfs_fd *f)
+{
+    inet_t *s = f->inet;
+    int parked = 0;
+    switch (nr) {
+    case 200: { /* bind */
+        uint8_t sa[SC_INET_ADDR_MAX];
+        size_t cl = a[2] < SC_INET_ADDR_MAX ? (size_t)a[2] : SC_INET_ADDR_MAX;
+        if (cl && mem_copy_out(sa, a[1], cl) < 0)
+            return inet_done(-LE_FAULT);
+        return inet_done(inet_bind(s, sa, (size_t)a[2]));
+    }
+    case 201: /* listen: no inbound sockets in N1 */
+    case 202: /* accept */
+    case 242: /* accept4 */
+        return inet_done(-LE_NOTSUP);
+    case 203: { /* connect */
+        uint8_t sa[SC_INET_ADDR_MAX];
+        size_t cl = a[2] < SC_INET_ADDR_MAX ? (size_t)a[2] : SC_INET_ADDR_MAX;
+        if (cl && mem_copy_out(sa, a[1], cl) < 0)
+            return inet_done(-LE_FAULT);
+        int rc = inet_connect(s, sa, (size_t)a[2], nb_of(f, 0));
+        if (rc == INET_WAIT) {
+            if (inet_park(s, 1))
+                return 0;
+            return inet_done(-LE_INPROGRESS); /* SO_SNDTIMEO passed: the connect goes on in the background */
+        }
+        return inet_done(rc);
+    }
+    case 204: /* getsockname */
+    case 205: { /* getpeername */
+        if (nr == 205 && !inet_connected(s))
+            return inet_done(-LE_NOTCONN);
+        uint8_t sa[SC_INET_ADDR_MAX];
+        size_t len = inet_name(s, nr == 205, sa, sizeof sa);
+        return inet_done(put_addr(a[1], a[2], sa, len));
+    }
+    case 206: { /* sendto: a stream ignores the address, as TCP does */
+        uint64_t ent[2] = {a[1], a[2]};
+        int64_t r = inet_send_ent(f, ent, 1, (int)a[3], &parked);
+        return parked ? 0 : r;
+    }
+    case 207: { /* recvfrom: no address for a stream, so the length is set to 0. It is written before the data is
+                 * taken (a write that fails takes nothing, and a rerun writes it again). */
+        if (a[4] && a[5]) {
+            int64_t w = put_addr(a[4], a[5], NULL, 0);
+            if (w < 0)
+                return inet_done(w);
+        }
+        uint64_t ent[2] = {a[1], a[2]};
+        int64_t r = inet_recv_ent(f, ent, 1, (int)a[3], &parked);
+        return parked ? 0 : r;
+    }
+    case 208: return inet_sc_setopt(s, a);
+    case 209: return inet_sc_getopt(s, a);
+    case 210: return inet_done(inet_shutdown(s, (int)(int32_t)a[1]));
+    case 211: { /* sendmsg: the iov only (no control data is sent) */
+        uint8_t mh[MH_SIZE];
+        if (mem_copy_out(mh, a[1], MH_SIZE) < 0)
+            return inet_done(-LE_FAULT);
+        uint64_t *ent = NULL, total = 0;
+        int64_t rc = iov_read(get64(mh + 16), get64(mh + 24), &ent, &total);
+        if (rc)
+            return inet_done(rc);
+        int64_t r = inet_send_ent(f, ent, get64(mh + 24), (int)a[2], &parked);
+        free(ent);
+        return parked ? 0 : r;
+    }
+    case 212: { /* recvmsg: the iov only; no name, no control data and no flags come back. The result fields are
+                 * written first (a rerun writes them again), so a failed write takes no data. */
+        uint8_t mh[MH_SIZE];
+        if (mem_copy_out(mh, a[1], MH_SIZE) < 0)
+            return inet_done(-LE_FAULT);
+        uint8_t zero[8] = {0};
+        if (mem_copy_in(a[1] + 8, zero, 4) < 0 || mem_copy_in(a[1] + 40, zero, 8) < 0 ||
+            mem_copy_in(a[1] + 48, zero, 4) < 0)
+            return inet_done(-LE_FAULT);
+        uint64_t *ent = NULL, total = 0;
+        int64_t rc = iov_read(get64(mh + 16), get64(mh + 24), &ent, &total);
+        if (rc)
+            return inet_done(rc);
+        int64_t r = inet_recv_ent(f, ent, get64(mh + 24), (int)a[2], &parked);
+        free(ent);
+        return parked ? 0 : r;
+    }
+    default:
+        return -LE_NOSYS;
+    }
+}
+
 int64_t sockcall_run(uint64_t nr, const uint64_t *a)
 {
+    /* An inet socket takes its calls in inet_sc (the socket calls all name their fd first). */
+    if ((nr >= 200 && nr <= 212) || nr == 242) {
+        vfs_fd *f = vfs_get((int)(int32_t)a[0]);
+        if (f && f->kind == VFS_INET)
+            return inet_sc(nr, a, f);
+    }
     switch (nr) {
     case 198: return sc_socket(a[0], a[1], a[2]);
     case 199: return sc_socketpair(a[0], a[1], a[2], a[3]);
@@ -928,6 +1198,12 @@ static int64_t read_ent(int fd, const uint64_t *ent, uint64_t cnt)
 int64_t sockcall_read(int fd, uint64_t buf, uint64_t n)
 {
     uint64_t ent[2] = {buf, n};
+    vfs_fd *f = vfs_get(fd);
+    if (f && f->kind == VFS_INET) {
+        int parked;
+        int64_t r = inet_recv_ent(f, ent, 1, 0, &parked);
+        return parked ? 0 : r;
+    }
     return read_ent(fd, ent, 1);
 }
 
@@ -937,6 +1213,13 @@ int64_t sockcall_readv(int fd, uint64_t iov, uint64_t cnt)
     int64_t rc = iov_read(iov, cnt, &ent, &total);
     if (rc)
         return rc;
+    vfs_fd *f = vfs_get(fd);
+    if (f && f->kind == VFS_INET) {
+        int parked;
+        int64_t r = inet_recv_ent(f, ent, cnt, 0, &parked);
+        free(ent);
+        return parked ? 0 : r;
+    }
     int64_t got = read_ent(fd, ent, cnt);
     free(ent);
     return got;
@@ -945,6 +1228,12 @@ int64_t sockcall_readv(int fd, uint64_t iov, uint64_t cnt)
 int64_t sockcall_write(int fd, uint64_t buf, uint64_t n)
 {
     uint64_t ent[2] = {buf, n};
+    vfs_fd *f = vfs_get(fd);
+    if (f && f->kind == VFS_INET) {
+        int parked;
+        int64_t r = inet_send_ent(f, ent, 1, 0, &parked);
+        return parked ? 0 : r;
+    }
     return send_ent(fd, ent, 1, 0, NULL, 0, NULL, NULL);
 }
 
@@ -954,6 +1243,13 @@ int64_t sockcall_writev(int fd, uint64_t iov, uint64_t cnt)
     int64_t rc = iov_read(iov, cnt, &ent, &total);
     if (rc)
         return rc;
+    vfs_fd *f = vfs_get(fd);
+    if (f && f->kind == VFS_INET) {
+        int parked;
+        int64_t r = inet_send_ent(f, ent, cnt, 0, &parked);
+        free(ent);
+        return parked ? 0 : r;
+    }
     int64_t sent = send_ent(fd, ent, cnt, 0, NULL, 0, NULL, NULL);
     free(ent);
     return sent;

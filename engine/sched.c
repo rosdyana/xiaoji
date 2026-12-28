@@ -28,6 +28,7 @@
 #include "proc.h"
 #include "seccomp.h"
 #include "timers.h"
+#include "netback.h"
 #include "signals.h"
 #include "snap.h"
 #include "snaplazy.h"
@@ -452,7 +453,12 @@ static thread_t *pick(void)
 /* While a restore's pages arrive in the background (snaplazy.c), an idle loop wakes every 4 ms to copy them in. */
 static uint64_t sleep_cap(uint64_t ns) { return snap_lazy_bits && ns > 4000000ull ? 4000000ull : ns; }
 
-/* Sleeps the host until the earliest deadline. Returns 0 if no thread has one. */
+/* The idle wait while a backend stream is open (netback.h): the host waits in the backend's poll, so arriving data
+ * ends the wait at once. NET_IDLE_NS bounds a wait that has no other deadline. */
+#define NET_IDLE_NS 10000000ull
+
+/* Sleeps the host until the earliest deadline. Returns 0 if no thread has one (and no backend stream is open: a thread
+ * blocked on a stream is not a deadlock while one is). */
 static int wait_for_timers(void)
 {
     int any = 0;
@@ -471,8 +477,12 @@ static int wait_for_timers(void)
             earliest = tdl;
         any = 1;
     }
-    if (!any)
-        return 0;
+    if (!any) {
+        if (!netback_active())
+            return 0;
+        netback_pump(sleep_cap(NET_IDLE_NS));
+        return 1;
+    }
     if (snap_deadline(&tdl) && tdl < earliest) /* a snapshot due earlier: the loop takes it at its top */
         earliest = tdl;
     if (load_every_ns && load_next_ns < earliest) /* a --load-every report due earlier */
@@ -481,7 +491,10 @@ static int wait_for_timers(void)
     if (earliest > now) {
         if (prof_on)
             prof_idle(earliest - now);
-        host_sleep_ns(sleep_cap(earliest - now));
+        if (netback_active())
+            netback_pump(sleep_cap(earliest - now));
+        else
+            host_sleep_ns(sleep_cap(earliest - now));
         idle_ns += host_monotonic_ns() - now;
     }
     return 1;
@@ -785,8 +798,24 @@ static void idle_wait(uint64_t (*deadline)(void))
     uint64_t wait = IDLE_POLL_NS;
     if (dl && dl - now < wait)
         wait = dl - now;
-    host_sleep_ns(sleep_cap(wait));
+    if (netback_active())
+        netback_pump(sleep_cap(wait));
+    else
+        host_sleep_ns(sleep_cap(wait));
     idle_ns += host_monotonic_ns() - now;
+}
+
+/* The backend's events between slices, at most once a millisecond of host time while a stream is open. */
+static uint64_t net_pump_next;
+static void net_poll_tick(void)
+{
+    if (!netback_active())
+        return;
+    uint64_t now = host_monotonic_ns();
+    if (now < net_pump_next)
+        return;
+    net_pump_next = now + 1000000ull;
+    netback_pump(0);
 }
 
 /* The scheduler loop. main_cpu starts the initial process's main thread. In init mode
@@ -848,6 +877,7 @@ loop:
             }
         }
         expire_timers(host_monotonic_ns());
+        net_poll_tick();
         if (tick) {
             tick();
             if (init_proc->exited)
@@ -869,7 +899,7 @@ loop:
                 uint64_t idle = now - idle_since;
                 /* A hang: every thread is blocked with no deadline, and init has no timer. Nothing in
                  * the guest can wake it. Printed once per idle streak, after 5 s of continuous idleness. */
-                if (!idle_reported && idle > 5000000000ull && !pending && !init_pending) {
+                if (!idle_reported && idle > 5000000000ull && !pending && !init_pending && !netback_active()) {
                     idle_reported = 1;
                     fprintf(stderr, "xiaoji: deadlock: every thread is blocked with no deadline, and none can wake\n");
                     report_threads();

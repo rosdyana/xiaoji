@@ -56,6 +56,14 @@
 #define LE_NOPROTOOPT 92
 #define LE_ADDRINUSE 98
 #define LE_ADDRNOTAVAIL 99
+/* Network errors (asm-generic/errno.h; the inet sockets, docs/network.md). */
+#define LE_SOCKTNOSUPPORT 94
+#define LE_NETUNREACH 101
+#define LE_CONNABORTED 103
+#define LE_CONNRESET 104
+#define LE_HOSTUNREACH 113
+#define LE_ALREADY 114
+#define LE_INPROGRESS 115
 
 /* open(2) flags as the guest passes them. */
 #define LO_RDONLY 00

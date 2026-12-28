@@ -31,7 +31,7 @@ const PW =
 const TIMEOUT_MS = Number(process.env.XN_WEB_TIMEOUT_MS ?? 600000);
 const BOOT_TIMEOUT_MS = Number(process.env.XN_BOOT_TIMEOUT_MS ?? 900000);
 // The milestones that come before phase 100 in the native boot (any order).
-const BOOT_REQUIRED = ['art', 'preload', 'sensors', 'health', 'sf', 'forked', 'entry', 'phase100'];
+const BOOT_REQUIRED = ['art', 'preload', 'health', 'sf', 'forked', 'entry', 'phase100'];
 
 let failures = 0;
 function check(ok, what) {

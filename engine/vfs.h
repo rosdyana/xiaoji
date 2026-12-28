@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "host.h"
+#include "inet.h"
 #include "memfd.h"
 #include "mntns.h"
 #include "sock.h"
@@ -18,7 +19,8 @@
 typedef enum { VFS_FILE, VFS_DIR, VFS_PATH, VFS_SYN, VFS_MEMFD, VFS_PIPE, VFS_SOCK, VFS_BINDER, VFS_EVENTFD, VFS_TIMERFD, VFS_EPOLL,
                VFS_GOLDFISH, VFS_INOTIFY, VFS_BPF /* bpf.c: a map (bpf(2)) */,
                VFS_PIDFD /* pidfd_open: obj is the pid, not a pointer (syscall.c) */,
-               VFS_EVDEV /* evdev.c: an open input device */ } vfs_kind;
+               VFS_EVDEV /* evdev.c: an open input device */,
+               VFS_INET /* inet.c: an AF_INET or AF_INET6 socket (inet_t) */ } vfs_kind;
 typedef enum { SYN_NONE, SYN_NULL, SYN_ZERO, SYN_RANDOM, SYN_DATA, SYN_BINDER,
                SYN_DIR, SYN_SELFS_STATUS, SYN_SELFS_ACCESS,
                SYN_SELFS_CONTEXT, SYN_GOLDFISH, SYN_ASHMEM,
@@ -48,6 +50,7 @@ typedef struct {
     memfd_t *mfd;    /* VFS_MEMFD: the file */
     pipe_t *pipe;    /* VFS_PIPE: the pipe; lflags (LO_RDONLY or LO_WRONLY) says which end */
     sock_t *sock;    /* VFS_SOCK: the socket (sock.h) */
+    inet_t *inet;    /* VFS_INET: the inet socket (inet.h) */
     int ro_area;     /* VFS_MEMFD: the property area, read-only (PROT_WRITE is refused) */
     int ashmem;      /* VFS_MEMFD: an /dev/ashmem region (ashmem.h) */
     uint32_t ash_prot;   /* ashmem: the protection mask (ASHMEM_SET_PROT_MASK) */
@@ -126,6 +129,7 @@ int vfs_socket(int cloexec, int type, int nonblock);
 /* A descriptor for a socket the caller already holds a reference to (sock_new or sock_accept).
  * On failure the reference is released. Returns the fd, or -LE_*. */
 int vfs_socket_adopt(sock_t *s, int cloexec, int nonblock);
+int vfs_inet(int cloexec, int nonblock, inet_t *s);
 /* Takes another reference on a description (for a message that keeps a copy of it). */
 void vfs_desc_ref(vfs_fd *d);
 /* Blocks the running thread if the read or write on fd would block on a pipe (and

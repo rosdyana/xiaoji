@@ -1,0 +1,20 @@
+getaddrinfo example.com: code 222
+  record 0 flags 0 family 2 socktype 1 protocol 6 addr 198.18.0.1 port 0 canon none
+getaddrinfo example.com again: code 222
+  record 0 flags 0 family 2 socktype 1 protocol 6 addr 198.18.0.1 port 0 canon none
+getaddrinfo other.test: code 222
+  record 0 flags 0 family 2 socktype 1 protocol 6 addr 198.18.0.2 port 0 canon none
+getaddrinfo EXAMPLE.com.: code 222
+  record 0 flags 0 family 2 socktype 1 protocol 6 addr 198.18.0.1 port 0 canon none
+getaddrinfo 1.2.3.4 443: code 222
+  record 0 flags 0 family 2 socktype 1 protocol 6 addr 1.2.3.4 port 443 canon none
+getaddrinfo localhost: code 222
+  record 0 flags 0 family 2 socktype 1 protocol 6 addr 127.0.0.1 port 0 canon none
+getaddrinfo example.com AF_INET6: code 401 eai 7
+getaddrinfo example.com ftp: code 401 eai 9
+gethostbyname example.com: name example.com aliases 0 addrtype 2 length 4 addr-bytes 16 addr 198.18.0.1
+frobnicate: 500 Command not recognized\0
+resnsend A example.com: rcode 0, answers 1, address 198.18.0.1
+resnsend AAAA example.com: rcode 0, answers 0
+connect 198.18.0.1 example.com: echo dns: ok
+connect 198.18.255.200: errno 101

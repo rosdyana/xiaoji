@@ -53,7 +53,7 @@ Sizes are installed sizes in MiB from our `xiaoji_arm64` build's `installed-file
 | Feature | Size | Starts at boot | Browser backing | Proposed |
 |---|---|---|---|---|
 | Network stack, connectivity (tethering APEX), DNS (resolv) | ~12 | yes | engine network: xiaonux-style relay or helper | engine-backed (off = offline device) |
-| Wi-Fi stack (wifi APEX) | 8 | yes | none; present the relay as Ethernet | never (replace with an Ethernet-style link) |
+| Wi-Fi stack (wifi APEX) | 8 | yes | engine network (helper or relay) | base when the network is on: a small xiaoji Wi-Fi service in place of the wifi APEX's, which reports one connected network ("XiaoJi") to apps, SystemUI and Settings; the traffic goes through the engine's sockets (decided 2026-11-26, option A) |
 | VPN dialogs | <1 | no | needs network | add-on, with network |
 | Captive portal login | <1 | no | — | never |
 
@@ -69,7 +69,7 @@ Sizes are installed sizes in MiB from our `xiaoji_arm64` build's `installed-file
 | Camera (cameraserver, Camera2 app †) | ~10 | cameraserver at boot | `getUserMedia` video | engine-backed |
 | Microphone and audio (audioserver, media APEXes, software codecs) | ~5 | yes | Web Audio, `getUserMedia` audio | engine-backed (audio out could become base later) |
 | Location (FusedLocation, GNSS HAL) | <1 | yes | Geolocation API | engine-backed |
-| Sensors (accelerometer, gyroscope) | — (vendor HAL) | yes | DeviceMotion / DeviceOrientation | engine-backed |
+| Sensors (accelerometer, gyroscope) | — (vendor HAL) | no (removed 2026-11-26: the goldfish multihal polled at idle) | DeviceMotion / DeviceOrientation | engine-backed, later |
 | Vibration | — | — | Vibration API | engine-backed (trivial) |
 | GPU acceleration (GLES → WebGL2/WebGPU) | — | — | WebGL2 / WebGPU | engine-backed, but effectively required for a smooth UI; base once it exists |
 | Neural networks (NNAPI APEX) | 4 | no | WebNN, later | never for now |
@@ -89,7 +89,7 @@ Sizes are installed sizes in MiB from our `xiaoji_arm64` build's `installed-file
 
 | Feature | Size | Starts at boot | Browser backing | Proposed |
 |---|---|---|---|---|
-| ADB (adbd APEX) | 3 | adbd | engine pipe; DevTools-style console | add-on ("developer" pack: adb shell, logcat, file push) |
+| ADB (adbd APEX) | 3 | no (persist.sys.usb.config=none since 2026-11-26) | engine pipe; DevTools-style console | add-on ("developer" pack: adb shell, logcat, file push) |
 | Tracing (Traceur) † | 12 | no | — | add-on (developer pack) |
 | Multi-user, work profile (ManagedProvisioning †) | 6 | no | — | never |
 | Backup (backup transport) | <1 | no | — | never (the snapshot plus OPFS is our backup) |

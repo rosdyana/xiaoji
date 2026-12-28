@@ -17,6 +17,7 @@
 #include "fdobj.h"
 #include "poll.h"
 #include "host.h"
+#include "inet.h"
 #include "linux.h"
 #include "meta.h"
 #include "mem.h"
@@ -188,7 +189,7 @@ static int64_t copy_statfs(uint64_t va, const host_statfs *s, uint64_t ftype)
 static int64_t fs_read(int fd, uint64_t buf, uint64_t n)
 {
     vfs_fd *sf = vfs_get(fd);
-    if (sf && sf->kind == VFS_SOCK)
+    if (sf && (sf->kind == VFS_SOCK || sf->kind == VFS_INET))
         return sockcall_read(fd, buf, n);
     size_t want = n < IO_CHUNK ? (size_t)n : IO_CHUNK;
     int64_t r = vfs_read(fd, iobuf, want);
@@ -282,7 +283,7 @@ static int64_t fs_write(int fd, uint64_t buf, uint64_t n)
         seg_len[0] = n;
         return pipe_write_segs(fd, 1);
     }
-    if (f && f->kind == VFS_SOCK)
+    if (f && (f->kind == VFS_SOCK || f->kind == VFS_INET))
         return sockcall_write(fd, buf, n);
     uint64_t done = 0;
     do {
@@ -371,7 +372,7 @@ static int64_t fs_readv(int fd, uint64_t iov, uint64_t cnt)
     vfs_fd *pf = vfs_get(fd);
     if (pf && pf->kind == VFS_PIPE)
         return pipe_readv(fd, iov, cnt);
-    if (pf && pf->kind == VFS_SOCK)
+    if (pf && (pf->kind == VFS_SOCK || pf->kind == VFS_INET))
         return sockcall_readv(fd, iov, cnt);
     int64_t total = 0;
     for (uint64_t i = 0; i < cnt; i++) {
@@ -397,7 +398,7 @@ static int64_t fs_writev(int fd, uint64_t iov, uint64_t cnt)
     vfs_fd *pf = vfs_get(fd);
     if (pf && pf->kind == VFS_PIPE)
         return pipe_writev(fd, iov, cnt);
-    if (pf && pf->kind == VFS_SOCK)
+    if (pf && (pf->kind == VFS_SOCK || pf->kind == VFS_INET))
         return sockcall_writev(fd, iov, cnt);
     int64_t total = 0;
     for (uint64_t i = 0; i < cnt; i++) {
@@ -1576,6 +1577,15 @@ static int64_t sys_ioctl(uint64_t fd, uint64_t cmd, uint64_t arg)
         return evdev_ioctl(f->obj, (uint32_t)cmd, arg); /* the input device's ioctls (evdev.c) */
     if (f->kind == VFS_MEMFD && f->ashmem)
         return ashmem_ioctl(f, (uint32_t)cmd, arg); /* /dev/ashmem (ashmem.c) */
+    if (f->kind == VFS_INET) { /* FIONREAD: the bytes a read would return now (inet.c) */
+        if ((uint32_t)cmd != 0x541B)
+            return -LE_NOTTY;
+        uint8_t b[4];
+        uint32_t avail = (uint32_t)inet_rx_avail(f->inet);
+        for (int i = 0; i < 4; i++)
+            b[i] = (uint8_t)(avail >> (8 * i));
+        return mem_copy_in(arg, b, 4) < 0 ? -LE_FAULT : 0;
+    }
     if (f->kind != VFS_BINDER)
         return -LE_NOTTY;
     return binder_ioctl(f->binder, (uint32_t)cmd, arg, (f->lflags & LO_NONBLOCK) != 0);

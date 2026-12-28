@@ -23,9 +23,11 @@ LOCAL_SYSTEM_EXT_MODULE := true
 # network the product does not have): the keymint HAL lists it as a required module, and an override did not remove it
 # (tried; docs/demo.md).
 # MultiDisplayProvider (also in build/make/target/product/emulator_system.mk): the emulator's multi-display app.
+# StatementService (media_system.mk): process com.android.statementservice, app-link verification over the network.
 LOCAL_OVERRIDES_MODULES := \
     SecureElement \
     LocalTransport \
     DynamicSystemInstallationService \
-    MultiDisplayProvider
+    MultiDisplayProvider \
+    StatementService
 include $(BUILD_PREBUILT)
