@@ -9,6 +9,7 @@
 #include "evdev.h"
 #include "goldfish.h"
 #include "host.h"
+#include "inet.h"
 #include "linux.h"
 #include "mem.h"
 #include "pipe.h"
@@ -114,6 +115,19 @@ uint32_t poll_revents(vfs_fd *f, uint32_t events)
             r |= PX_OUT;
         if (hup)
             r |= PX_HUP;
+        break;
+    }
+    case VFS_INET: { /* inet.c: a failed connect or a reset is HUP and ERR (its SO_ERROR is pending) */
+        int readable, writable, hup, err;
+        inet_state_poll(f->inet, &readable, &writable, &hup, &err);
+        if (readable)
+            r |= PX_IN;
+        if (writable)
+            r |= PX_OUT;
+        if (hup)
+            r |= PX_HUP;
+        if (err)
+            r |= PX_ERR;
         break;
     }
     case VFS_EPOLL:

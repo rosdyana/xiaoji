@@ -6,41 +6,11 @@ started, the entry made every Codec2 client wait for it forever (HIDL getService
 second): the media provider's MediaCodecList, until ActivityManager killed it. The software store
 (IComponentStore/software, the swcodec APEX's mediaswcodec) is declared by the framework manifest and started by
 image/xiaoji.rc.
+Also without the Bluetooth HALs (IBluetoothHci, IBluetoothAudioProvidersFactory) and the DRM HALs (default and clearkey),
+for the same reason (2026-11-26): the product has no Bluetooth and no DRM (docs/features.md), init starts none of them,
+and com.android.remoteprovisioner retried getService(IDrmFactory/clearkey) every second at idle (docs/demo.md).
 -->
 <manifest version="1.0" type="device" target-level="4">
-    <hal format="hidl">
-        <name>android.hardware.bluetooth</name>
-        <transport>hwbinder</transport>
-        <version>1.1</version>
-        <interface>
-            <name>IBluetoothHci</name>
-            <instance>default</instance>
-        </interface>
-    </hal>
-    <hal format="hidl">
-        <name>android.hardware.bluetooth.audio</name>
-        <transport>hwbinder</transport>
-        <version>2.0</version>
-        <interface>
-            <name>IBluetoothAudioProvidersFactory</name>
-            <instance>default</instance>
-        </interface>
-    </hal>
-    <hal format="hidl">
-        <name>android.hardware.drm</name>
-        <transport>hwbinder</transport>
-        <version>1.0</version>
-        <interface>
-            <name>ICryptoFactory</name>
-            <instance>default</instance>
-        </interface>
-        <interface>
-            <name>IDrmFactory</name>
-            <instance>default</instance>
-        </interface>
-        <fqname>@1.2::ICryptoFactory/clearkey</fqname>
-        <fqname>@1.2::IDrmFactory/clearkey</fqname>
-    </hal>
     <hal format="hidl">
         <name>android.hardware.authsecret</name>
         <transport>hwbinder</transport>

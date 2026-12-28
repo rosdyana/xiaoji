@@ -1,0 +1,19 @@
+on: socket ok
+getsockname before connect: port 0
+connect blocking 10.0.2.2: 0
+getpeername: matches the connect address
+getsockname: 10.0.2.15, port nonzero
+echo hello: ok
+nonblocking connect: EINPROGRESS
+nonblocking connect: POLLOUT, SO_ERROR 0
+4 MiB echo: sent fnv 0x51442025203c3325, received fnv 0x51442025203c3325, match
+FIONREAD: 10
+shutdown WR: end of stream, 0 bytes
+closed port nonblocking: EINPROGRESS, POLLOUT, SO_ERROR 111
+closed port blocking: errno 111
+loopback 127.0.0.1: errno 111
+TCP_NODELAY 1
+SO_TYPE 1
+SO_DOMAIN 2
+udp sendto 8.8.8.8:53: errno 101
+write after close: EPIPE

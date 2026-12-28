@@ -140,7 +140,8 @@ sock_t *sock_send_target(sock_t *s, sock_t *to);
  * tmo_ns (the SO_RCVTIMEO or SO_SNDTIMEO value) the thread gives up at a deadline and gets 0
  * back: the deadline is kept per thread, so a rerun does not extend it. sock_io_block is
  * sock_block for a read (write 0) or a write (write 1) on s. */
-int sock_block(const sock_t *key, uint64_t tmo_ns, int nonblock);
+int sock_block(const void *key, uint64_t tmo_ns, int nonblock);
+void sock_block_done(void);
 int sock_io_block(sock_t *s, int write, int nonblock);
 /* The timeout of a socket for reads (write 0) or writes (write 1), in ns, 0 for none. */
 uint64_t sock_timeo(const sock_t *s, int write);

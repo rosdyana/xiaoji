@@ -501,8 +501,8 @@ static vfs_fd *desc_new(void)
  * /memfd:NAME (deleted), anon_inode:[eventfd] and the like). buf is at least 64 bytes. */
 static const char *fd_link_text(const vfs_fd *f, char *buf, size_t n)
 {
-    if (f->kind == VFS_SOCK || f->kind == VFS_PIPE) {
-        snprintf(buf, n, "%s:[%llu]", f->kind == VFS_SOCK ? "socket" : "pipe",
+    if (f->kind == VFS_SOCK || f->kind == VFS_INET || f->kind == VFS_PIPE) {
+        snprintf(buf, n, "%s:[%llu]", f->kind == VFS_PIPE ? "pipe" : "socket",
                  (unsigned long long)f->ino);
         return buf;
     }
@@ -522,6 +522,8 @@ static void desc_unref(vfs_fd *f)
         pipe_close(f->pipe, (f->lflags & LO_ACCMODE) == LO_WRONLY);
     if (f->kind == VFS_SOCK)
         sock_unref(f->sock);
+    if (f->kind == VFS_INET)
+        inet_unref(f->inet);
     if (f->kind == VFS_BINDER)
         binder_release(f->binder); /* the last description of a proc: its death */
     if (f->kind == VFS_GOLDFISH)
@@ -1220,6 +1222,14 @@ int64_t vfs_read(int fd, void *buf, size_t n)
             return -LE_BADF;
         return pipe_read(f->pipe, buf, n);
     case VFS_SOCK: return sock_read(f->sock, buf, n);
+    case VFS_INET: { /* a read that would wait is EAGAIN here: the guest's read goes through sockcall (sysfs.c) */
+        int64_t r = inet_recv(f->inet, buf, n, 0);
+        if (r == INET_WAIT)
+            return -LE_AGAIN;
+        if (r > 0)
+            inet_consume(f->inet, (size_t)r);
+        return r;
+    }
     case VFS_BINDER: return -LE_INVAL; /* binder fds have no read: work comes through BINDER_WRITE_READ */
     case VFS_EVENTFD: return efd_read(f->obj, buf, n);
     case VFS_GOLDFISH: return goldfish_read(f->obj, buf, n);
@@ -1250,7 +1260,8 @@ int64_t vfs_pread(int fd, void *buf, size_t n, uint64_t off)
     case VFS_SYN: return syn_read(f, buf, n, off, 1);
     case VFS_MEMFD: return memfd_pread(f->mfd, buf, n, off);
     case VFS_PIPE:
-    case VFS_SOCK: return -LE_SPIPE;
+    case VFS_SOCK:
+    case VFS_INET: return -LE_SPIPE;
     case VFS_BINDER: return -LE_INVAL;
     case VFS_GOLDFISH:
     case VFS_EVDEV:
@@ -1308,6 +1319,10 @@ int64_t vfs_write(int fd, const void *buf, size_t n)
         }
         return (int64_t)n; /* /dev/null, /dev/zero and /dev/random discard writes */
     case VFS_SOCK: return sock_write(f->sock, buf, n);
+    case VFS_INET: { /* as vfs_read: a write that would wait is EAGAIN here */
+        int64_t r = inet_send(f->inet, buf, n);
+        return r == INET_WAIT ? -LE_AGAIN : r;
+    }
     case VFS_BINDER: return -LE_INVAL;
     case VFS_EVENTFD: return efd_write(f->obj, buf, n);
     case VFS_GOLDFISH: return goldfish_write(f->obj, buf, n);
@@ -1365,6 +1380,7 @@ int64_t vfs_pwrite(int fd, const void *buf, size_t n, uint64_t off)
         }
     case VFS_PIPE:
     case VFS_SOCK:
+    case VFS_INET:
     case VFS_BINDER:
     case VFS_EVENTFD:
     case VFS_GOLDFISH:
@@ -1401,6 +1417,7 @@ int64_t vfs_lseek(int fd, int64_t off, int whence)
         return -LE_BADF;
     case VFS_PIPE:
     case VFS_SOCK:
+    case VFS_INET:
     case VFS_BINDER:
     case VFS_EVENTFD:
     case VFS_TIMERFD:
@@ -1715,7 +1732,7 @@ int vfs_stat_fd(int fd, host_stat *out)
         out->uid = out->gid = 0;
         return 0;
     }
-    if (f->kind == VFS_SOCK) {
+    if (f->kind == VFS_SOCK || f->kind == VFS_INET) {
         memset(out, 0, sizeof *out);
         out->dev = 0x10;
         out->ino = f->ino;
@@ -1808,6 +1825,8 @@ int vfs_stat_props(host_stat *out)
     return 0;
 }
 
+static uint64_t sock_serial; /* the inode numbers of socket descriptions (unix and inet) */
+
 int vfs_socket_adopt(sock_t *s, int cloexec, int nonblock)
 {
     int slot = free_fd_from(0);
@@ -1815,10 +1834,26 @@ int vfs_socket_adopt(sock_t *s, int cloexec, int nonblock)
         sock_unref(s); /* the description never took the reference */
         return -LE_MFILE;
     }
-    static uint64_t sock_serial;
     vfs_fd *f = desc_new();
     f->kind = VFS_SOCK;
     f->sock = s;
+    f->ino = 0x40000000ull + 0x1000000ull + ++sock_serial;
+    f->lflags = LO_RDWR | (nonblock ? LO_NONBLOCK : 0);
+    slot_install(slot, f, cloexec != 0);
+    return slot;
+}
+
+/* An inet socket (inet.c): the description owns the reference the caller made (inet_new). */
+int vfs_inet(int cloexec, int nonblock, inet_t *s)
+{
+    int slot = free_fd_from(0);
+    if (slot < 0) {
+        inet_unref(s);
+        return -LE_MFILE;
+    }
+    vfs_fd *f = desc_new();
+    f->kind = VFS_INET;
+    f->inet = s;
     f->ino = 0x40000000ull + 0x1000000ull + ++sock_serial;
     f->lflags = LO_RDWR | (nonblock ? LO_NONBLOCK : 0);
     slot_install(slot, f, cloexec != 0);

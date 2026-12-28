@@ -43,8 +43,9 @@ DEVICE_MANIFEST_FILE += device/xiaoji/manifest.xml
 
 ifneq ($(EMULATOR_DISABLE_RADIO),true)
 DEVICE_MANIFEST_FILE += device/generic/goldfish/64bitonly/manifest.radio.xml
-DEVICE_MANIFEST_FILE += device/xiaoji/manifest.graphics.xml
 endif
+# The graphics HALs are needed with or without the radio (it used to sit inside the radio block above).
+DEVICE_MANIFEST_FILE += device/xiaoji/manifest.graphics.xml
 
 PRODUCT_SOONG_NAMESPACES += hardware/google/camera
 PRODUCT_SOONG_NAMESPACES += hardware/google/camera/devices/EmulatedCamera
@@ -55,8 +56,6 @@ PRODUCT_PACKAGES += \
     libandroidemu \
     libOpenglCodecCommon \
     libOpenglSystemCommon \
-    libcuttlefish-ril-2 \
-    libgoldfish-rild \
     qemu-adb-keys \
     qemu-device-state \
     qemu-props \
@@ -69,7 +68,6 @@ PRODUCT_PACKAGES += \
     sh_vendor \
     local_time.default \
     EmulatorConnectivityOverlay \
-    EmulatorTetheringConfigOverlay \
     libGoldfishProfiler
 
 ifneq ($(EMULATOR_VENDOR_NO_FINGERPRINT), true)
@@ -139,22 +137,11 @@ ifneq ($(EMULATOR_VENDOR_NO_GNSS),true)
 PRODUCT_PACKAGES += android.hardware.gnss@2.0-service.ranchu
 endif
 
-ifneq ($(EMULATOR_VENDOR_NO_SENSORS),true)
-PRODUCT_PACKAGES += \
-    android.hardware.sensors@2.1-service.multihal \
-    android.hardware.sensors@2.1-impl.ranchu
-# TODO(rkir):
-# add a soong namespace and move this into a.h.sensors@2.1-impl.ranchu
-# as prebuilt_etc. For now soong_namespace causes a build break because the fw
-# refers to our wifi HAL in random places.
-PRODUCT_COPY_FILES += \
-    device/generic/goldfish/sensors/hals.conf:$(TARGET_COPY_OUT_VENDOR)/etc/sensors/hals.conf
-endif
+# No sensors HAL (docs/features.md: sensors are engine-backed, later, through DeviceMotion). The goldfish multihal
+# polled in the idle phone (with system_server's SensorService thread, a large share of the idle load, docs/demo.md).
 
-PRODUCT_PACKAGES += \
-    android.hardware.drm@1.0-service \
-    android.hardware.drm@1.0-impl \
-    android.hardware.drm@1.4-service.clearkey \
+# No DRM HALs (docs/features.md: DRM "never"): declared and never started, the clearkey HAL kept RemoteProvisioner
+# retrying getService every second (docs/demo.md, lean product round 2).
 
 PRODUCT_PACKAGES += \
     android.hardware.power-service.example \

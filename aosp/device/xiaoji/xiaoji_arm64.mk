@@ -23,6 +23,9 @@ $(call inherit-product, $(SRC_TARGET_DIR)/product/handheld_system_ext.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/media_product.mk)
 
 # vendor: the arm64 emulator's vendor side, unchanged for now.
+# No radio (docs/features.md: telephony "never"): skips telephony_vendor.mk (rild and friends) and the radio HAL manifest.
+# Set before the vendor makefiles are inherited, which read it.
+EMULATOR_DISABLE_RADIO := true
 $(call inherit-product, device/generic/goldfish/arm64-vendor.mk)
 $(call inherit-product, device/xiaoji/xiaoji_emulator64_vendor.mk)
 $(call inherit-product, device/generic/goldfish/emulator64_arm64/device.mk)
@@ -78,3 +81,13 @@ PRODUCT_NAME := xiaoji_arm64
 PRODUCT_DEVICE := xiaoji_arm64
 PRODUCT_MODEL := XiaoJi
 PRODUCT_MANUFACTURER := XiaoJi
+
+# ADB off by default (docs/features.md: ADB is a developer pack). userdebug puts persist.sys.usb.config=adb in
+# /system/build.prop; /product/etc/build.prop is read last and a non-ro property takes the last value, so this wins.
+# With ADB on, system_server's AdbDebuggingManager thread retries the adbd socket (which nothing serves) and was the
+# largest single thread of the idle phone's load report (docs/demo.md).
+PRODUCT_PRODUCT_PROPERTIES += persist.sys.usb.config=none
+
+# Tethering is hidden (docs/network.md, "Hidden"): the device has no hotspot. The goldfish tethering overlay that named
+# its wlan interfaces is dropped from xiaoji_vendor.mk for the same reason.
+PRODUCT_PRODUCT_PROPERTIES += ro.tether.denied=true

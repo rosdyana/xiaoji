@@ -994,8 +994,9 @@ root_lane() {
 # thread, and RenderEngine on the GLES backend), and no GL request may go undecoded. The product tree also
 # reaches SurfaceFlinger's service and the end of StartDisplayManager; that is not required here, because the
 # builder image (build/rootfs) has no vndservicemanager and so no composer (docs/boot.md, B5).
-# On the product tree B7 adds the health and sensors HALs: the sensors HAL reports the goldfish qemud mask (6f,
-# docs/boot.md B7), both HALs register, and BatteryService receives the health HAL's first update. These are
+# On the product tree B7 added the health and sensors HALs (docs/boot.md B7); the sensors HAL left the product on
+# 2026-11-26 (docs/features.md), so no sensors HAL may register now. The health HAL registers, and BatteryService
+# receives its first update. These are
 # the furthest deterministic points (3 of 3 runs); system_server then dies in SettingsProvider (B7, next blocker).
 # B16: the boot completed, and the home app, SystemUI and system_server were alive for 60 s after it. The engine's note
 # "xiaoji: sys.boot_completed=1" marks the boot's end (props.c), and XIAOJI_STAMP=1 times each logcat line. The processes
@@ -1052,8 +1053,7 @@ boot_section() {
                 ! grep -q "Since 'SurfaceFlinger' could not be found" "$OUT/boot.err" &&
                 grep -q 'SystemServiceManager([0-9]*): Starting phase 100' "$OUT/boot.err" &&
                 ! grep -q 'lacks write' "$OUT/boot.err" &&
-                grep -q 'host sensors mask=6f' "$OUT/boot.err" &&
-                grep -q 'Registered android.hardware.sensors@2.1::ISensors/default' "$OUT/boot.err" &&
+                ! grep -q 'Registered android.hardware.sensors' "$OUT/boot.err" &&
                 grep -q 'Registered android.hardware.health@2.1::IHealth/default' "$OUT/boot.err" &&
                 grep -q 'BatteryService([0-9]*): health: Waited [0-9]*ms and received the update' "$OUT/boot.err" &&
                 grep -q 'SettingsProvider([0-9]*): Generated and saved new ANDROID_ID' "$OUT/boot.err" &&
@@ -1087,7 +1087,7 @@ boot_section() {
                 grep -qE 'ActivityTaskManager\([0-9]*\): START u0 .*cat=\[android\.intent\.category\.HOME\].*cmp=com\.android\.launcher3/' "$OUT/boot.err" &&
                 grep -q 'xiaoji: sys.boot_completed=1' "$OUT/boot.err" &&
                 boot_alive_60s "$OUT/boot.err"; }; }; then
-            echo "PASS  cgroups (B11) and xiaoji_netd (B12): no cgroup.rc or cgroup v2 root error, no cpuset open error, xiaoji_netd registers netd and dnsresolver, no null INetd, StartNetworkManagementService and StartConnectivityService complete, no netd exit; the audio HAL (device/xiaoji/audio) registers, audioserver loads the primary module, StartAudioService completes, and ActivityManager reports System now ready (B13); zygote preload, system_server fork, its entry, StartPowerManager, InitPowerManagement, StartDisplayManager, the allocator, SurfaceFlinger's start and RenderEngine, and no undecoded GL request (XIAOJI_BOOT, B4f, G1); on the product tree also the sensors, health, BatteryService and SettingsProvider's ANDROID_ID (B8), ActivityManager's lmkd connection and VibratorManagerService's start (B9); no Fatal signal, no system_server FATAL EXCEPTION, the launcher's process starts, and sys.boot_completed=1 with the launcher, SystemUI and system_server alive 60 s after it (B16)"
+            echo "PASS  cgroups (B11) and xiaoji_netd (B12): no cgroup.rc or cgroup v2 root error, no cpuset open error, xiaoji_netd registers netd and dnsresolver, no null INetd, StartNetworkManagementService and StartConnectivityService complete, no netd exit; the audio HAL (device/xiaoji/audio) registers, audioserver loads the primary module, StartAudioService completes, and ActivityManager reports System now ready (B13); zygote preload, system_server fork, its entry, StartPowerManager, InitPowerManagement, StartDisplayManager, the allocator, SurfaceFlinger's start and RenderEngine, and no undecoded GL request (XIAOJI_BOOT, B4f, G1); on the product tree also no sensors HAL (removed), the health HAL, BatteryService and SettingsProvider's ANDROID_ID (B8), ActivityManager's lmkd connection and VibratorManagerService's start (B9); no Fatal signal, no system_server FATAL EXCEPTION, the launcher's process starts, and sys.boot_completed=1 with the launcher, SystemUI and system_server alive 60 s after it (B16)"
         else
             echo "FAIL  zygote boot (XIAOJI_BOOT): a preload, fork, entry, StartPowerManager, InitPowerManagement, StartDisplayManager, graphics line, or an undecoded GL request ('is not decoded'), a Fatal signal, a system_server FATAL EXCEPTION, no launcher process start, or no sys.boot_completed with the launcher, SystemUI and system_server alive 60 s after it, in $OUT/boot.err"
         fi
@@ -1198,7 +1198,7 @@ for bin in build/tests/guest/*-O0 build/tests/guest/*-O2; do
     # they are expectation cases (PROP_CASES below), not oracle cases. futex-hang blocks forever by
     # design: it is run only by the deadlock cases (idle-hang, below), never as a case here.
     # bpfpin-* runs as the system user with the graphics group, as an init service (init-bpf, B15): not an oracle case.
-    case "$name" in prop-*|initsock-*|futex-hang-*|goldfish-pipe-*|goldfish-gl-*|goldfish-as-*|sensors-*|ashmem-*|bpfpin-*|evdev-*|binder-freeze-*) continue ;; esac
+    case "$name" in prop-*|initsock-*|futex-hang-*|goldfish-pipe-*|goldfish-gl-*|goldfish-as-*|sensors-*|ashmem-*|bpfpin-*|evdev-*|binder-freeze-*|inet-*|dnsproxy-*) continue ;; esac
     cases=$((cases + 1))
     case " ${XIAOJI_SKIP:-} " in *" ${name%-O?} "*) continue ;; esac
     UNIT_NAME+=("$name")
@@ -1278,10 +1278,122 @@ while [ "$next" -lt "$NJ" ] || [ "$NR" -gt 0 ]; do
 done
 wait
 
+# The inet sockets (N1a, docs/network.md): tests/guest/inet.c against the host echo server (tools/echo-server.py). The
+# "on" run is the native engine with --net host and XIAOJI_NET_MAP=10.0.2.2:127.0.0.1: the guest reaches the echo server
+# as 10.0.2.2, and gets a closed port as its third argument. The "off" run has no --net: socket(AF_INET) is EAFNOSUPPORT,
+# as it has always been, under the native engine and under Node. The wasm network is N1c, so "on" is native only.
+# The DNS proxy (N1b): tests/guest/dnsproxy.c speaks the dnsproxyd protocol ("on": native, with the names mapped to the
+# echo server; "off": no --net, the endpoint is not served, a connect is ENOENT, under both engines). The root case runs
+# Android's own sh and toybox nc on the product tree, through bionic's getaddrinfo and the fake address.
+# This is a subshell so that its trap (the echo server's exit) stays inside it.
+inet_section() (
+    bin=build/tests/guest/inet-O0
+    if [ ! -x "$bin" ]; then
+        echo "FAIL  inet-on (not built; run make guest-tests)"
+        return
+    fi
+    portfile="$OUT/inet.port"
+    rm -f "$portfile" "$portfile.tmp"
+    python3 -I tools/echo-server.py "$portfile" >"$OUT/inet-echo.err" 2>&1 &
+    echo_pid=$!
+    trap 'kill $echo_pid 2>/dev/null; wait $echo_pid 2>/dev/null' EXIT
+    trap 'exit 130' INT TERM
+    i=0
+    while [ ! -s "$portfile" ] && [ "$i" -lt 100 ]; do
+        i=$((i + 1))
+        sleep 0.1
+    done
+    port=$(cat "$portfile" 2>/dev/null)
+    closed=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+    if [ -z "$port" ] || [ -z "$closed" ]; then
+        echo "FAIL  inet-on (no echo server port: see $OUT/inet-echo.err)"
+        return
+    fi
+
+    XIAOJI_NET_MAP=10.0.2.2:127.0.0.1 "$ENGINE" --net host "$bin" "$port" on "$closed" >"$OUT/inet-on.engine.out" 2>"$OUT/inet-on.engine.err"
+    rc=$?
+    if [ "$rc" = 0 ] && cmp -s "$OUT/inet-on.engine.out" tests/expect/inet-on.out; then
+        echo "PASS  inet-on engine"
+    else
+        echo "FAIL  inet-on engine (exit $rc)"
+        diff tests/expect/inet-on.out "$OUT/inet-on.engine.out" | head -n 6 | sed 's/^/        /'
+    fi
+
+    "$ENGINE" "$bin" "$port" off 0 >"$OUT/inet-off.engine.out" 2>"$OUT/inet-off.engine.err"
+    rc=$?
+    if [ "$rc" = 0 ] && cmp -s "$OUT/inet-off.engine.out" tests/expect/inet-off.out; then
+        echo "PASS  inet-off engine"
+    else
+        echo "FAIL  inet-off engine (exit $rc)"
+        diff tests/expect/inet-off.out "$OUT/inet-off.engine.out" | head -n 6 | sed 's/^/        /'
+    fi
+    if [ -f "$NODE_JS" ]; then
+        node "$NODE_JS" "$bin" "$port" off 0 >"$OUT/inet-off.node.out" 2>"$OUT/inet-off.node.err"
+        rc=$?
+        if [ "$rc" = 0 ] && cmp -s "$OUT/inet-off.node.out" tests/expect/inet-off.out; then
+            echo "PASS  inet-off node"
+        else
+            echo "FAIL  inet-off node (exit $rc)"
+            diff tests/expect/inet-off.out "$OUT/inet-off.node.out" | head -n 6 | sed 's/^/        /'
+        fi
+        echo "note  inet-on node: the wasm network is N1c (not built yet), so the on case runs under the native engine only"
+    fi
+
+    dbin=build/tests/guest/dnsproxy-O0
+    if [ ! -x "$dbin" ]; then
+        echo "FAIL  dnsproxy-on (not built; run make guest-tests)"
+    else
+        XIAOJI_NET_MAP=10.0.2.2:127.0.0.1,example.com:127.0.0.1 "$ENGINE" --net host "$dbin" on "$port" >"$OUT/dnsproxy-on.engine.out" 2>"$OUT/dnsproxy-on.engine.err"
+        rc=$?
+        if [ "$rc" = 0 ] && cmp -s "$OUT/dnsproxy-on.engine.out" tests/expect/dnsproxy-on.out; then
+            echo "PASS  dnsproxy-on engine"
+        else
+            echo "FAIL  dnsproxy-on engine (exit $rc)"
+            diff tests/expect/dnsproxy-on.out "$OUT/dnsproxy-on.engine.out" | head -n 6 | sed 's/^/        /'
+        fi
+
+        "$ENGINE" "$dbin" off "$port" >"$OUT/dnsproxy-off.engine.out" 2>"$OUT/dnsproxy-off.engine.err"
+        rc=$?
+        if [ "$rc" = 0 ] && cmp -s "$OUT/dnsproxy-off.engine.out" tests/expect/dnsproxy-off.out; then
+            echo "PASS  dnsproxy-off engine"
+        else
+            echo "FAIL  dnsproxy-off engine (exit $rc)"
+            diff tests/expect/dnsproxy-off.out "$OUT/dnsproxy-off.engine.out" | head -n 6 | sed 's/^/        /'
+        fi
+        if [ -f "$NODE_JS" ]; then
+            node "$NODE_JS" "$dbin" off "$port" >"$OUT/dnsproxy-off.node.out" 2>"$OUT/dnsproxy-off.node.err"
+            rc=$?
+            if [ "$rc" = 0 ] && cmp -s "$OUT/dnsproxy-off.node.out" tests/expect/dnsproxy-off.out; then
+                echo "PASS  dnsproxy-off node"
+            else
+                echo "FAIL  dnsproxy-off node (exit $rc)"
+                diff tests/expect/dnsproxy-off.out "$OUT/dnsproxy-off.node.out" | head -n 6 | sed 's/^/        /'
+            fi
+        fi
+    fi
+
+    # The root case (N1b): Android's own sh and toybox nc on the product tree. nc's getaddrinfo asks dnsproxyd for
+    # echo.test (a fake address), and the connect to that address is opened as 127.0.0.1 by name. The root lane has
+    # drained (the wait before this section), so this is the only --root run, and it writes the tree's sidecar alone.
+    if [ ! -d build/rootfs-xiaoji/system/bin ]; then
+        echo "note  inet-nc root: build/rootfs-xiaoji is absent (the product tree), skipped"
+    else
+        XIAOJI_NET_MAP=echo.test:127.0.0.1 "$ENGINE" --net host --root build/rootfs-xiaoji "${GUEST_ENV_ARGS[@]}" -- /system/bin/sh -c "echo hello | /system/bin/toybox nc -q 1 echo.test $port" >"$OUT/inet-nc.engine.out" 2>"$OUT/inet-nc.engine.err"
+        rc=$?
+        if [ "$rc" = 0 ] && [ "$(cat "$OUT/inet-nc.engine.out")" = hello ]; then
+            echo "PASS  inet-nc root engine (toybox nc by name)"
+        else
+            echo "FAIL  inet-nc root engine (exit $rc; see $OUT/inet-nc.engine.err)"
+            head -n 3 "$OUT/inet-nc.engine.out" | sed 's/^/        /'
+        fi
+    fi
+)
+
 # The timed boots and binderlib, one after the other, with the lanes drained.
 boot_section >"$RES/boot.txt" 2>&1
 binderlib_section >"$RES/binderlib.txt" 2>&1
 input_boot_section >"$RES/input-boot.txt" 2>&1
+inet_section >"$RES/inet.txt" 2>&1
 
 # Assemble the report in the original order.
 {
@@ -1301,7 +1413,7 @@ input_boot_section >"$RES/input-boot.txt" 2>&1
     else
         echo "FAIL  root lane (no result: the job stopped)"
     fi
-    cat "$RES/boot.txt" "$RES/binderlib.txt" "$RES/input-boot.txt"
+    cat "$RES/inet.txt" "$RES/boot.txt" "$RES/binderlib.txt" "$RES/input-boot.txt"
 } >"$RES/report.txt"
 for f in "$RES"/job.[1-9]*; do
     [ -s "$f" ] && { echo "xiaoji: output of the job $f:" >&2; cat "$f" >&2; }

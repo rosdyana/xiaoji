@@ -38,28 +38,24 @@
 -->
 <!-- xiaoji (B16): forked from device/generic/goldfish/data/etc/handheld_core_hardware.xml. Bluetooth,
      telephony (and its ims feature) and telecom are not offered (docs/features.md), so their features are
-     not declared: removed here and nowhere else in the product. Wi-Fi was never listed here. The network
+     not declared: removed here and nowhere else in the product. Wi-Fi is declared (N3, docs/network.md): the framework
+     needs android.hardware.wifi for WifiManager and the Wi-Fi tiles, and xiaoji's small Wi-Fi service (xiaoji_wifi/)
+     serves it. Hidden Wi-Fi features (Direct, Passpoint, RTT, Aware) are not declared. The network
      location feature (android.hardware.location.network) is removed too: the product has no network location
-     provider, so the feature would describe a service that does not exist (B16). -->
+     provider, so the feature would describe a service that does not exist (B16). The sensor features are removed too: the product has no sensors HAL
+     (docs/features.md). -->
 
 <permissions>
     <feature name="android.hardware.audio.output" />
     <feature name="android.hardware.camera" />
     <feature name="android.hardware.location" />
     <feature name="android.hardware.location.gps" />
-    <feature name="android.hardware.sensor.accelerometer" />
-    <feature name="android.hardware.sensor.ambient_temperature" />
-    <feature name="android.hardware.sensor.compass" />
-    <feature name="android.hardware.sensor.barometer" />
-    <feature name="android.hardware.sensor.light" />
-    <feature name="android.hardware.sensor.proximity" />
-    <feature name="android.hardware.sensor.relative_humidity" />
-    <feature name="android.hardware.sensor.gyroscope" />
-    <feature name="android.hardware.sensor.hinge_angle" />
     <feature name="android.hardware.touchscreen" />
     <feature name="android.hardware.microphone" />
     <feature name="android.hardware.screen.portrait" />
     <feature name="android.hardware.screen.landscape" />
+    <!-- Wi-Fi: xiaoji_wifi (docs/network.md, N3). Served by the small service, not the APEX Wi-Fi stack. -->
+    <feature name="android.hardware.wifi" />
 
     <!-- basic system services -->
     <feature name="android.software.app_widgets" />

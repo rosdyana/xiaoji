@@ -4,7 +4,9 @@
 #include <string.h>
 
 #include "cred.h"
+#include "dnsproxy.h"
 #include "fdobj.h"
+#include "inet.h"
 #include "linux.h"
 #include "logd.h"
 #include "poll.h"
@@ -147,7 +149,13 @@ static void tmo_drop(void)
         t->active = 0;
 }
 
-int sock_block(const sock_t *key, uint64_t tmo_ns, int nonblock)
+/* The same, for a caller outside this file (inet.c): call it whenever a blocking call returns without parking. */
+void sock_block_done(void)
+{
+    tmo_drop();
+}
+
+int sock_block(const void *key, uint64_t tmo_ns, int nonblock)
 {
     if (nonblock)
         return 0;
@@ -541,6 +549,9 @@ const sock_ops *sock_endpoint_ops(const uint8_t *name, size_t nlen, int dgram)
             return logd_ops();
     } else if (nlen == strlen(PROPS_SERVICE_PATH) && !memcmp(name, PROPS_SERVICE_PATH, nlen)) {
         return props_service_ops();
+    } else if (nlen == strlen(DNSPROXY_PATH) && !memcmp(name, DNSPROXY_PATH, nlen)) {
+        /* Served only with the network on: off, the path is as it always was (a connect is ENOENT). */
+        return net_on() ? dnsproxy_ops() : NULL;
     }
     return NULL;
 }

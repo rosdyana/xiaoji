@@ -1,0 +1,25 @@
+// xiaoji's Wi-Fi service (docs/network.md, N3). Its classes have the names of the Wi-Fi APEX's
+// com.android.server.wifi.WifiService and ...scanner.WifiScanningService; SYSTEMSERVERCLASSPATH
+// (xiaoji_system.mk) puts this jar ahead of them, so SystemServer loads these instead (N3a: empty shadows).
+// N3b: com.xiaoji.wifi is xiaoji's IWifiManager (aidl/, generated stub base in src/) and XiaojiWifiService.
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+java_library {
+    name: "xiaoji-wifi-service",
+    installable: true,
+    srcs: ["src/**/*.java", "aidl/**/*.aidl"],
+    aidl: {
+        local_include_dirs: ["aidl"],
+    },
+    // Compile-only (not packaged: the Wi-Fi and connectivity classes are on the boot classpath at run time).
+    // The Wi-Fi APEX's service uses framework-wifi-pre-jarjar, which is visible only to the Wi-Fi tree, so this
+    // uses the module-lib stubs; they hide WifiInfo.CREATOR and WifiConfiguration.CREATOR, which the wrappers
+    // XjWifiInfo and XjWifiConfiguration reach by reflection instead.
+    libs: [
+        "framework-wifi.stubs.module_lib",
+        "framework-connectivity.stubs.module_lib",
+    ],
+    sdk_version: "system_server_current",
+}
