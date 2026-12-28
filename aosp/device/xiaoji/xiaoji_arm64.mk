@@ -87,3 +87,7 @@ PRODUCT_MANUFACTURER := XiaoJi
 # With ADB on, system_server's AdbDebuggingManager thread retries the adbd socket (which nothing serves) and was the
 # largest single thread of the idle phone's load report (docs/demo.md).
 PRODUCT_PRODUCT_PROPERTIES += persist.sys.usb.config=none
+
+# Tethering is hidden (docs/network.md, "Hidden"): the device has no hotspot. The goldfish tethering overlay that named
+# its wlan interfaces is dropped from xiaoji_vendor.mk for the same reason.
+PRODUCT_PRODUCT_PROPERTIES += ro.tether.denied=true

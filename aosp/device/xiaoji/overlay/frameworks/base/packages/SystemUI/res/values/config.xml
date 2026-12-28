@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- XiaoJi's Quick Settings tiles (docs/features.md): no Bluetooth, telephony, NFC, camera torch, sensors (rotation),
+     wallet, device controls, cast or hotspot, so their tiles are left out of the default and of the edit list. -->
+<resources>
+    <string name="quick_settings_tiles_default" translatable="false">
+        internet,dnd,airplane,dark,battery,alarm,mictoggle,screenrecord
+    </string>
+    <string name="quick_settings_tiles_stock" translatable="false">
+        internet,dnd,alarm,airplane,battery,screenrecord,mictoggle,inversion,saver,dark,night,reduce_brightness,color_correction
+    </string>
+</resources>

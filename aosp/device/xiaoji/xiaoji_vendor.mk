@@ -68,7 +68,6 @@ PRODUCT_PACKAGES += \
     sh_vendor \
     local_time.default \
     EmulatorConnectivityOverlay \
-    EmulatorTetheringConfigOverlay \
     libGoldfishProfiler
 
 ifneq ($(EMULATOR_VENDOR_NO_FINGERPRINT), true)
@@ -141,10 +140,8 @@ endif
 # No sensors HAL (docs/features.md: sensors are engine-backed, later, through DeviceMotion). The goldfish multihal
 # polled in the idle phone (with system_server's SensorService thread, a large share of the idle load, docs/demo.md).
 
-PRODUCT_PACKAGES += \
-    android.hardware.drm@1.0-service \
-    android.hardware.drm@1.0-impl \
-    android.hardware.drm@1.4-service.clearkey \
+# No DRM HALs (docs/features.md: DRM "never"): declared and never started, the clearkey HAL kept RemoteProvisioner
+# retrying getService every second (docs/demo.md, lean product round 2).
 
 PRODUCT_PACKAGES += \
     android.hardware.power-service.example \

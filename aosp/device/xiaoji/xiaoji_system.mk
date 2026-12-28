@@ -129,6 +129,16 @@ PRODUCT_SYSTEM_DEVICE := generic
 # xiaoji_netd (docs/boot.md, B12) registers the "netd" binder service in place of the stock netd.
 PRODUCT_PACKAGES += xiaoji_netd
 
+# xiaoji's Wi-Fi service (docs/network.md, N3). Its jar is on SYSTEMSERVERCLASSPATH ahead of the APEX jars, so SystemServer
+# loads its com.android.server.wifi.WifiService and ...scanner.WifiScanningService instead of the Wi-Fi APEX's copies (N3a:
+# empty shadows). Bare name: AOSP 13 qualifies it as platform:, so it installs in /system/framework, inside this makefile's path.
+PRODUCT_PACKAGES += xiaoji-wifi-service
+PRODUCT_SYSTEM_SERVER_JARS += xiaoji-wifi-service
+
+# The network switch's default (docs/network.md, "The toggle"): off on a boot without --net. The engine's value wins
+# when the network is on (engine/props.c: the engine's values and --prop are applied after the build.prop files).
+PRODUCT_SYSTEM_PROPERTIES += xiaoji.net.up=0
+
 _base_mk_allowed_list :=
 
 _my_allowed_list := $(_base_mk_allowed_list)

@@ -12,10 +12,15 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/system_properties.h>
 #include <unistd.h>
 
+#include <thread>
+
+#include <binder/IBinder.h>
 #include <binder/IPCThreadState.h>
 #include <binder/IServiceManager.h>
+#include <binder/Parcel.h>
 #include <binder/ProcessState.h>
 #include <log/log.h>
 
@@ -68,6 +73,63 @@ bool procSysPath(int32_t ipversion, int32_t which, const std::string& ifname,
 bool procSysNetPresent() {
     struct stat st;
     return stat(kProcSysNet, &st) == 0;
+}
+
+// The engine's network switch (docs/network.md, "The toggle"). The engine publishes xiaoji.net.up through props_set,
+// which futex-wakes the waiters on the property. The Wi-Fi service reads it in SystemProperties callbacks, and those
+// only run when system_server gets a SYSPROPS_TRANSACTION (nothing sends one for a plain property write), so this
+// thread sends one to "wifi" on each change. It blocks in __system_property_wait while the network is unchanged.
+constexpr const char kNetUpProp[] = "xiaoji.net.up";
+
+void poke_wifi() {
+    android::sp<android::IBinder> wifi = android::defaultServiceManager()->checkService(
+            android::String16("wifi"));
+    if (wifi == nullptr) {
+        ALOGW("xiaoji.net.up changed, but no wifi service yet (the service reads it at boot)");
+        return;
+    }
+    android::Parcel data, reply;
+    android::status_t r = wifi->transact(android::IBinder::SYSPROPS_TRANSACTION, data, &reply,
+                                         android::IBinder::FLAG_ONEWAY);
+    if (r != android::OK) {
+        ALOGW("SYSPROPS_TRANSACTION to wifi failed: %d", r);
+    }
+}
+
+struct SerialCookie {
+    uint32_t serial;
+};
+
+void read_serial(void* cookie, const char* name, const char* value, uint32_t serial) {
+    (void)name;
+    (void)value;
+    static_cast<SerialCookie*>(cookie)->serial = serial;
+}
+
+void watch_net_up() {
+    // The property is in the product (xiaoji_system.mk), so this loop is for the first moments only. Bionic's Wait on
+    // the global serial (pi == nullptr) with old serial 0 returns at once with the current serial (the futex value
+    // differs), and the second Wait blocks until the property area changes, then the lookup is tried again.
+    const prop_info* pi = __system_property_find(kNetUpProp);
+    while (pi == nullptr) {
+        uint32_t global = 0;
+        __system_property_wait(nullptr, 0, &global, nullptr);
+        __system_property_wait(nullptr, global, &global, nullptr);
+        pi = __system_property_find(kNetUpProp);
+    }
+    SerialCookie cookie{0};
+    __system_property_read_callback(pi, read_serial, &cookie);
+    uint32_t serial = cookie.serial;
+    for (;;) {
+        uint32_t next = serial;
+        if (!__system_property_wait(pi, serial, &next, nullptr)) {
+            ALOGE("__system_property_wait failed on %s", kNetUpProp);
+            return;
+        }
+        serial = next;
+        ALOGI("%s changed", kNetUpProp);
+        poke_wifi();
+    }
 }
 
 }  // namespace
@@ -165,6 +227,7 @@ int main() {
         return 1;
     }
     ALOGI("registered dnsresolver");
+    std::thread(xiaoji::watch_net_up).detach();
     android::ProcessState::self()->startThreadPool();
     android::IPCThreadState::self()->joinThreadPool();
     ALOGE("xiaoji_netd: binder thread pool exited");
